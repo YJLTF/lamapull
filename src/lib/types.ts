@@ -74,4 +74,33 @@ export interface Settings {
   concurrency: number;
   /** HTTP 代理，空为直连 */
   proxy: string | null;
+  /** 关闭窗口时最小化到托盘 */
+  closeToTray: boolean;
+  /** 下载完成/失败系统通知 */
+  notifyEnabled: boolean;
+  /** 全局限速（KB/s），0 = 不限 */
+  speedLimitKb: number;
+}
+
+/** 本地已下载模型（Rust local_store.rs 同构） */
+export interface LocalModel {
+  namespace: string;
+  name: string;
+  tag: string;
+  /** "ollama" | "gguf" */
+  mode: string;
+  /** manifest 汇总大小（gguf 为文件大小） */
+  totalSize: number;
+  /** ollama 模式下 blobs 是否齐全 */
+  blobsPresent: boolean;
+  /** 文件修改时间（毫秒） */
+  updatedAt: number;
+}
+
+/** 导入 Ollama 的结果统计 */
+export interface ImportResult {
+  models: number;
+  copiedBlobs: number;
+  skippedBlobs: number;
+  copiedBytes: number;
 }

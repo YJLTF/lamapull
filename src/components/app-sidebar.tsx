@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { NavLink, useLocation } from "react-router";
 import {
   ArrowDownToLine,
+  Boxes,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
@@ -18,6 +19,7 @@ import { useActiveTaskCount } from "@/stores/downloads";
 const navItems = [
   { to: "/", icon: Search, label: "搜索模型" },
   { to: "/downloads", icon: ArrowDownToLine, label: "下载队列" },
+  { to: "/library", icon: Boxes, label: "我的模型" },
   { to: "/settings", icon: Settings, label: "设置" },
 ] as const;
 
@@ -154,7 +156,7 @@ export function AppSidebar() {
               expanded ? "px-2.5" : ""
             }`}
           >
-            {expanded ? "LamaPull v0.1.0" : "v0.1.0"}
+            {expanded ? "LamaPull v0.2.0" : "v0.2.0"}
           </div>
         </div>
       </aside>

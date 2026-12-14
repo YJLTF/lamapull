@@ -117,6 +117,76 @@ fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
+/// 全局下载限速（字节/秒），0 = 不限。由 save_settings 实时写入。
+static SPEED_LIMIT_BPS: AtomicU64 = AtomicU64::new(0);
+/// 限速滑动窗口（1s）：窗口起点与已消耗字节
+static LIMIT_WINDOW_START: AtomicU64 = AtomicU64::new(0);
+static LIMIT_WINDOW_CONSUMED: AtomicU64 = AtomicU64::new(0);
+
+/// 设置全局限速（KB/s），save_settings 时调用
+pub fn set_speed_limit_kb(kb: u32) {
+    SPEED_LIMIT_BPS.store(kb as u64 * 1024, Ordering::Relaxed);
+}
+
+/// 分块写入后调用：超出当前 1s 窗口额度时返回需要等待的时长。
+/// 全部任务与分块共享同一额度（多任务并发下的窗口重置允许微小误差）。
+fn throttle(bytes: u64) -> Option<Duration> {
+    let limit = SPEED_LIMIT_BPS.load(Ordering::Relaxed);
+    if limit == 0 {
+        return None;
+    }
+    let now = now_ms();
+    let start = LIMIT_WINDOW_START.load(Ordering::Relaxed);
+    if start == 0 || now.saturating_sub(start) >= 1000 {
+        LIMIT_WINDOW_START.store(now, Ordering::Relaxed);
+        LIMIT_WINDOW_CONSUMED.store(0, Ordering::Relaxed);
+    }
+    let consumed = LIMIT_WINDOW_CONSUMED.fetch_add(bytes, Ordering::Relaxed) + bytes;
+    if consumed > limit {
+        let waited = now.saturating_sub(start).min(1000);
+        Some(Duration::from_millis(1000 - waited + 10))
+    } else {
+        None
+    }
+}
+
+/// 托盘 tooltip 进度提示（1s 节流）：活跃任务数与总体百分比
+fn update_tray_tooltip(app: &tauri::AppHandle, tasks: &Mutex<HashMap<String, Arc<TaskInner>>>) {
+    static LAST_UPDATE: AtomicU64 = AtomicU64::new(0);
+    let now = now_ms();
+    if now.saturating_sub(LAST_UPDATE.load(Ordering::Relaxed)) < 1000 {
+        return;
+    }
+    LAST_UPDATE.store(now, Ordering::Relaxed);
+
+    let (active, done, total) = {
+        let map = tasks.lock().unwrap();
+        let mut active = 0usize;
+        let mut done = 0u64;
+        let mut total = 0u64;
+        for t in map.values() {
+            let st = t.state.lock().unwrap();
+            if matches!(st.status.as_str(), "queued" | "downloading" | "paused") {
+                active += 1;
+                done += st.downloaded;
+                total += st.total;
+            }
+        }
+        (active, done, total)
+    };
+    let text = if active > 0 && total > 0 {
+        format!(
+            "LamaPull · {active} 个任务进行中 · {}%",
+            (done * 100 / total.max(1)).min(100)
+        )
+    } else {
+        "LamaPull".to_string()
+    };
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        let _ = tray.set_tooltip(Some(text));
+    }
+}
+
 /// 数据根目录：%USERPROFILE%\.lamapull
 pub fn default_base_dir() -> PathBuf {
     let home = std::env::var("USERPROFILE").unwrap_or_else(|_| ".".into());
@@ -235,6 +305,19 @@ impl DownloadManager {
             manifest.total_size()
         };
 
+        // 磁盘空间预检：目标盘剩余空间需 ≥ 任务总量 + 200MB 余量
+        const SPACE_MARGIN: u64 = 200 * 1024 * 1024;
+        let need = total + SPACE_MARGIN;
+        let available = fs4::available_space(&self.base_dir)
+            .map_err(|e| format!("检查磁盘空间失败: {e}"))?;
+        if available < need {
+            return Err(format!(
+                "磁盘空间不足：约需 {}，当前仅剩 {}",
+                crate::settings::human_bytes(need),
+                crate::settings::human_bytes(available)
+            ));
+        }
+
         // Windows 文件名不允许冒号，id 会拼进 .part 临时文件名，保持无冒号
         let id = format!("{}-{}-{}", name, tag.replace(':', "_"), now_ms());
         let state = TaskState {
@@ -349,6 +432,7 @@ impl DownloadManager {
     fn emit_state(&self, state: TaskState) {
         let _ = self.app.emit("dl-state", &state);
         persist_tasks(&self.tasks, &self.base_dir);
+        update_tray_tooltip(&self.app, &self.tasks);
     }
 }
 
@@ -374,6 +458,7 @@ impl SharedCtx {
         };
         let _ = self.app.emit("dl-state", &state);
         persist_tasks(&self.tasks, &self.base_dir);
+        update_tray_tooltip(&self.app, &self.tasks);
     }
 }
 
@@ -848,6 +933,11 @@ async fn download_segment_once(
             .map_err(|e| format!("写入分段临时文件失败: {e}"))?;
         seg_off += chunk.len() as u64;
         counter.store(seg_off.min(seg_len), Ordering::Relaxed);
+
+        // 全局限速：超出本秒额度时等待（最长约 1s，暂停/取消响应略延迟可接受）
+        if let Some(wait) = throttle(chunk.len() as u64) {
+            tokio::time::sleep(wait).await;
+        }
     }
     file.flush().await.ok();
     drop(file);

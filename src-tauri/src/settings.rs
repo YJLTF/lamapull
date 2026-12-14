@@ -1,5 +1,6 @@
-//! 应用设置：下载目录 / 并发数 / 网络代理。
-//! 存于 `~/.lamapull/settings.json`，修改后重启应用生效。
+//! 应用设置：下载目录 / 并发数 / 网络代理 / 托盘 / 通知 / 限速。
+//! 存于 `~/.lamapull/settings.json`，修改后重启应用生效
+//! （关闭行为、限速为实时生效）。
 
 use serde::{Deserialize, Serialize};
 
@@ -12,6 +13,12 @@ pub struct Settings {
     pub concurrency: u32,
     /// HTTP 代理，如 http://127.0.0.1:7890
     pub proxy: Option<String>,
+    /// 点击关闭时最小化到托盘（false = 直接退出）
+    pub close_to_tray: bool,
+    /// 下载完成/失败系统通知
+    pub notify_enabled: bool,
+    /// 全局限速（KB/s），0 = 不限
+    pub speed_limit_kb: u32,
 }
 
 impl Default for Settings {
@@ -20,6 +27,9 @@ impl Default for Settings {
             download_dir: None,
             concurrency: 3,
             proxy: None,
+            close_to_tray: true,
+            notify_enabled: true,
+            speed_limit_kb: 0,
         }
     }
 }
@@ -44,4 +54,23 @@ pub fn save(settings: &Settings) -> Result<(), String> {
     }
     let json = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
     std::fs::write(settings_path(), json).map_err(|e| format!("写入设置失败: {e}"))
+}
+
+/// 字节数的人性化展示（预检报错等场景）
+pub fn human_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    let mut v = bytes as f64;
+    let mut unit = "B";
+    for u in UNITS {
+        if v < 1024.0 {
+            break;
+        }
+        v /= 1024.0;
+        unit = u;
+    }
+    if unit == "B" {
+        format!("{bytes} B")
+    } else {
+        format!("{v:.1} {unit}")
+    }
 }

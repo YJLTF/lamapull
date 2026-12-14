@@ -1,5 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { DownloadTask, ModelDetail, ModelSummary } from "./types";
+import type {
+  DownloadTask,
+  ImportResult,
+  LocalModel,
+  ModelDetail,
+  ModelSummary,
+  Settings,
+} from "./types";
 
 /** 官方模型列表（首页热门） */
 export const popularModels = () =>
@@ -32,3 +39,38 @@ export const removeDownload = (id: string) =>
   invoke<void>("remove_download", { id });
 
 export const listDownloads = () => invoke<DownloadTask[]>("list_downloads");
+
+export const getSettings = () => invoke<Settings>("get_settings");
+
+// ── 本地模型管理 ──────────────────────────────────────────────
+
+export const listLocalModels = () => invoke<LocalModel[]>("list_local_models");
+
+/** 删除本地模型（ollama 布局含无引用 blobs 清理） */
+export const deleteLocalModel = (
+  namespace: string,
+  name: string,
+  tag: string,
+  mode: string,
+) =>
+  invoke<void>("delete_local_model", {
+    namespace,
+    name,
+    tag,
+    mode,
+  });
+
+/** 导入到本机 Ollama；不传参数则导入全部 ollama 布局模型 */
+export const importToOllama = (model?: {
+  namespace: string;
+  name: string;
+  tag: string;
+}) =>
+  invoke<ImportResult>("import_to_ollama", {
+    namespace: model?.namespace ?? null,
+    name: model?.name ?? null,
+    tag: model?.tag ?? null,
+  });
+
+/** 显示并聚焦主窗口 */
+export const showMainWindow = () => invoke<void>("show_main_window");

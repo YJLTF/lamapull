@@ -5,6 +5,7 @@ import { AppSidebar } from "@/components/app-sidebar";
 import { SearchPage } from "@/pages/search";
 import { ModelDetailPage } from "@/pages/model-detail";
 import { DownloadsPage } from "@/pages/downloads";
+import { LibraryPage } from "@/pages/library";
 import { SettingsPage } from "@/pages/settings";
 import { bindDownloadEvents } from "@/stores/downloads";
 
@@ -26,6 +27,7 @@ function App() {
             <Route path="/" element={<SearchPage />} />
             <Route path="/model/:namespace/:name" element={<ModelDetailPage />} />
             <Route path="/downloads" element={<DownloadsPage />} />
+            <Route path="/library" element={<LibraryPage />} />
             <Route path="/settings" element={<SettingsPage />} />
           </Routes>
         </main>

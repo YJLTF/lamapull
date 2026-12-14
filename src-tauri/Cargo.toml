@@ -1,6 +1,6 @@
 [package]
 name = "lamapull"
-version = "0.1.0"
+version = "0.2.0"
 description = "无需安装 Ollama，直接检索并下载 Ollama 模型的轻量桌面工具"
 authors = ["lamapull"]
 edition = "2024"
@@ -18,8 +18,9 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-opener = "2"
+tauri-plugin-autostart = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version = "0.12", features = ["json", "stream"] }
@@ -30,6 +31,7 @@ futures-util = "0.3"
 tokio = { version = "1", features = ["fs", "io-util", "sync"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
+fs4 = "0.13"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
