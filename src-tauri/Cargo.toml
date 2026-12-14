@@ -1,6 +1,6 @@
 [package]
 name = "lamapull"
-version = "0.2.0"
+version = "0.2.1"
 description = "无需安装 Ollama，直接检索并下载 Ollama 模型的轻量桌面工具"
 authors = ["lamapull"]
 edition = "2024"

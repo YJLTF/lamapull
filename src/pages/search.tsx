@@ -29,13 +29,22 @@ function parsePulls(s: string): number {
   return n * mult;
 }
 
-/** "1w" / "3d" / "2mo" / "1y" → 天数（越小越新） */
+/** "1w" / "3d" / "2 years ago" / "3 months ago" → 天数（越小越新） */
 function parseAgoDays(s: string): number {
-  const m = s.match(/(\d+)\s*(h|d|w|mo|y)/i);
+  const m = s.match(
+    /(\d+)\s*(minutes?|hours?|days?|weeks?|months?|years?)/i,
+  );
   if (!m) return Number.POSITIVE_INFINITY;
   const n = Number.parseInt(m[1], 10);
   const unit = m[2].toLowerCase();
-  const days: Record<string, number> = { h: 0.04, d: 1, w: 7, mo: 30, y: 365 };
+  const days: Record<string, number> = {
+    minute: 1 / 1440,
+    hour: 1 / 24,
+    day: 1,
+    week: 7,
+    month: 30,
+    year: 365,
+  };
   return n * (days[unit] ?? Number.POSITIVE_INFINITY);
 }
 

@@ -156,7 +156,7 @@ export function AppSidebar() {
               expanded ? "px-2.5" : ""
             }`}
           >
-            {expanded ? "LamaPull v0.2.0" : "v0.2.0"}
+            {expanded ? "LamaPull v0.2.1" : "v0.2.1"}
           </div>
         </div>
       </aside>

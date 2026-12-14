@@ -286,7 +286,7 @@ export function SettingsPage() {
 
         <Separator className="my-2" />
         <p className="text-xs text-muted-foreground/70">
-          LamaPull v0.2.0 · 独立模型拉取工具，与 Ollama 官方无关联
+          LamaPull v0.2.1 · 独立模型拉取工具，与 Ollama 官方无关联
         </p>
       </div>
     </div>

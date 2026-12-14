@@ -98,9 +98,17 @@ fn text_of(el: ElementRef) -> String {
 
 /// 解析搜索页 / library 页共用的模型列表。
 /// 两种页面卡片样式略有差异，但都是 `ul[role=list] > li` + `a.group` 结构。
+/// 拉取量 / 更新时间从卡片全文提取（`&nbsp;Pulls` 前的数值 span、
+/// `Updated&nbsp;` 后的时间 span，无 title 属性，结构见正则）。
 fn parse_model_list(html: &str) -> Vec<ModelSummary> {
+    static PULLS_RE: OnceLock<Regex> = OnceLock::new();
+    static UPDATED_RE: OnceLock<Regex> = OnceLock::new();
     static TAGS_RE: OnceLock<Regex> = OnceLock::new();
-    let tags_re = TAGS_RE.get_or_init(|| Regex::new(r"(\d+)\s+tags").unwrap());
+    let pulls_re = PULLS_RE.get_or_init(|| Regex::new(r"([\d.]+[KMB]?)\s*Pulls").unwrap());
+    let updated_re = UPDATED_RE.get_or_init(|| {
+        Regex::new(r"Updated\s*(\d+\s+\w+\s+ago)").unwrap()
+    });
+    let tags_re = TAGS_RE.get_or_init(|| Regex::new(r"(?i)(\d+)\s+tags").unwrap());
 
     let doc = Html::parse_document(html);
     let li_sel = sel("ul[role=list] > li");
@@ -108,8 +116,6 @@ fn parse_model_list(html: &str) -> Vec<ModelSummary> {
     let desc_sel = sel("p.line-clamp-2, p.max-w-lg");
     let cap_sel = sel("span[class*='bg-indigo-50']");
     let variant_sel = sel("span[class*='ddf4ff']");
-    let pulls_sel = sel("span[title*='downloads']");
-    let updated_sel = sel("span[title^='Updated']");
 
     let mut models = Vec::new();
     for li in doc.select(&li_sel) {
@@ -131,14 +137,20 @@ fn parse_model_list(html: &str) -> Vec<ModelSummary> {
         let description = li.select(&desc_sel).next().map(text_of).unwrap_or_default();
         let capabilities = li.select(&cap_sel).map(text_of).collect();
         let variants = li.select(&variant_sel).map(text_of).collect();
-        let pulls = li.select(&pulls_sel).next().map(text_of);
-        let updated_ago = li.select(&updated_sel).next().map(text_of);
-        let tag_count = {
-            let full_text = li.text().collect::<String>();
-            tags_re
-                .captures(&full_text)
-                .and_then(|c| c[1].parse::<u32>().ok())
-        };
+
+        // 卡片全文（&nbsp; 解码为 NBSP，\s 可匹配）
+        let full_text = li.text().collect::<String>();
+        let pulls = pulls_re
+            .captures(&full_text)
+            .and_then(|c| c.get(1))
+            .map(|m| m.as_str().to_string());
+        let updated_ago = updated_re
+            .captures(&full_text)
+            .and_then(|c| c.get(1))
+            .map(|m| m.as_str().to_string());
+        let tag_count = tags_re
+            .captures(&full_text)
+            .and_then(|c| c[1].parse::<u32>().ok());
 
         models.push(ModelSummary {
             namespace: namespace.to_string(),
@@ -283,6 +295,26 @@ mod tests {
         assert!(
             models.iter().any(|m| m.name.contains("qwen3")),
             "结果中应包含 qwen3 相关模型"
+        );
+    }
+
+    /// 排序功能依赖 pulls / updated_ago，热门列表页必须能解析出来
+    /// （搜索结果页不含这两项，为站点固有设计）
+    #[test]
+    fn test_popular_models_fields() {
+        let models = tauri::async_runtime::block_on(popular_models()).expect("热门列表请求失败");
+        assert!(!models.is_empty(), "热门列表为空");
+        let with_pulls = models.iter().filter(|m| m.pulls.is_some()).count();
+        let with_updated = models.iter().filter(|m| m.updated_ago.is_some()).count();
+        assert!(
+            with_pulls > models.len() / 2,
+            "大部分热门模型应有拉取量（实际 {with_pulls}/{}）",
+            models.len()
+        );
+        assert!(
+            with_updated > models.len() / 2,
+            "大部分热门模型应有更新时间（实际 {with_updated}/{}）",
+            models.len()
         );
     }
 
