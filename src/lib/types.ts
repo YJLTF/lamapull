@@ -46,6 +46,8 @@ export interface ModelDetail {
 export type TaskStatus =
   | "queued"
   | "downloading"
+  | "merging"
+  | "verifying"
   | "paused"
   | "completed"
   | "failed";
@@ -60,6 +62,9 @@ export interface DownloadTask {
   total: number;
   /** 字节/秒 */
   speed: number;
+  /** 合成/校验阶段的阶段进度（字节），非该阶段为 0 */
+  stageDone: number;
+  stageTotal: number;
   /** "ollama" | "gguf" */
   mode: string;
   error: string | null;

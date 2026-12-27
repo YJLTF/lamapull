@@ -5,10 +5,12 @@ import {
   CheckCircle2,
   Clock,
   FolderOpen,
+  Loader2,
   PackageOpen,
   Pause,
   Play,
   Search,
+  ShieldCheck,
   Trash2,
   TriangleAlert,
 } from "lucide-react";
@@ -32,6 +34,8 @@ async function openDataDir() {
 const statusLabel: Record<string, string> = {
   queued: "排队中",
   downloading: "下载中",
+  merging: "合成中",
+  verifying: "校验中",
   paused: "已暂停",
   completed: "已完成",
   failed: "失败",
@@ -43,6 +47,13 @@ function TaskCard({ task }: { task: DownloadTask }) {
   const remaining = task.total - task.downloaded;
   const isDone = task.status === "completed";
   const isFailed = task.status === "failed";
+  const isMerging = task.status === "merging";
+  const isVerifying = task.status === "verifying";
+  const isFinishing = isMerging || isVerifying;
+  const stagePercent =
+    task.stageTotal > 0
+      ? Math.min((task.stageDone / task.stageTotal) * 100, 100)
+      : 0;
 
   return (
     <div className="rounded-xl border border-border/70 bg-card/60 p-4">
@@ -117,6 +128,8 @@ function TaskCard({ task }: { task: DownloadTask }) {
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
         <span className="flex items-center gap-1">
           {task.status === "queued" && <Clock className="size-3.5" />}
+          {isMerging && <Loader2 className="size-3.5 animate-spin" />}
+          {isVerifying && <ShieldCheck className="size-3.5 text-sky-400" />}
           {isDone && <CheckCircle2 className="size-3.5 text-emerald-400" />}
           {isFailed && <TriangleAlert className="size-3.5 text-destructive" />}
           {statusLabel[task.status]}
@@ -124,6 +137,12 @@ function TaskCard({ task }: { task: DownloadTask }) {
         <span className="tabular-nums">
           {formatBytes(task.downloaded)} / {formatBytes(task.total)}
         </span>
+        {isFinishing && task.stageTotal > 0 && (
+          <span className="tabular-nums">
+            {formatBytes(task.stageDone)} / {formatBytes(task.stageTotal)} ·{" "}
+            {stagePercent.toFixed(0)}%
+          </span>
+        )}
         {task.status === "downloading" && (
           <>
             <span className="tabular-nums">{formatSpeed(task.speed)}</span>

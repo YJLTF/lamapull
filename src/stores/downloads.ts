@@ -108,8 +108,10 @@ export async function bindDownloadEvents(): Promise<() => void> {
 /** 活跃任务数（侧栏徽标用） */
 export function useActiveTaskCount(): number {
   return useDownloadStore((s) =>
-    Object.values(s.tasks).filter(
-      (t) => t.status === "queued" || t.status === "downloading" || t.status === "paused",
+    Object.values(s.tasks).filter((t) =>
+      ["queued", "downloading", "merging", "verifying", "paused"].includes(
+        t.status,
+      ),
     ).length,
   );
 }

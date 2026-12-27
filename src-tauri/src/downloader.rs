@@ -39,12 +39,17 @@ pub struct TaskState {
     pub namespace: String,
     pub name: String,
     pub tag: String,
-    /// queued | downloading | paused | completed | failed
+    /// queued | downloading | merging | verifying | paused | completed | failed
     pub status: String,
     pub downloaded: u64,
     pub total: u64,
     /// 字节/秒（指数平滑后的瞬时值）
     pub speed: u64,
+    /// 合成/校验阶段的阶段进度（字节），非该阶段为 0
+    #[serde(default)]
+    pub stage_done: u64,
+    #[serde(default)]
+    pub stage_total: u64,
     pub mode: String,
     pub error: Option<String>,
     pub created_at: u64,
@@ -150,14 +155,9 @@ fn throttle(bytes: u64) -> Option<Duration> {
     }
 }
 
-/// 托盘 tooltip 进度提示（1s 节流）：活跃任务数与总体百分比
+/// 托盘 tooltip 进度提示：仅在文案变化时更新（保证完成/失败等终态一定刷新）
 fn update_tray_tooltip(app: &tauri::AppHandle, tasks: &Mutex<HashMap<String, Arc<TaskInner>>>) {
-    static LAST_UPDATE: AtomicU64 = AtomicU64::new(0);
-    let now = now_ms();
-    if now.saturating_sub(LAST_UPDATE.load(Ordering::Relaxed)) < 1000 {
-        return;
-    }
-    LAST_UPDATE.store(now, Ordering::Relaxed);
+    static LAST_TEXT: Mutex<String> = Mutex::new(String::new());
 
     let (active, done, total) = {
         let map = tasks.lock().unwrap();
@@ -166,7 +166,10 @@ fn update_tray_tooltip(app: &tauri::AppHandle, tasks: &Mutex<HashMap<String, Arc
         let mut total = 0u64;
         for t in map.values() {
             let st = t.state.lock().unwrap();
-            if matches!(st.status.as_str(), "queued" | "downloading" | "paused") {
+            if matches!(
+                st.status.as_str(),
+                "queued" | "downloading" | "merging" | "verifying" | "paused"
+            ) {
                 active += 1;
                 done += st.downloaded;
                 total += st.total;
@@ -182,6 +185,11 @@ fn update_tray_tooltip(app: &tauri::AppHandle, tasks: &Mutex<HashMap<String, Arc
     } else {
         "LamaPull".to_string()
     };
+    let mut last = LAST_TEXT.lock().unwrap();
+    if *last == text {
+        return;
+    }
+    *last = text.clone();
     if let Some(tray) = app.tray_by_id("main-tray") {
         let _ = tray.set_tooltip(Some(text));
     }
@@ -255,7 +263,10 @@ impl DownloadManager {
                 st.id.clone()
             };
             self.tasks.lock().unwrap().insert(id, inner.clone());
-            if matches!(status.as_str(), "queued" | "downloading") {
+            if matches!(
+                status.as_str(),
+                "queued" | "downloading" | "merging" | "verifying"
+            ) {
                 let job = inner
                     .job
                     .lock()
@@ -329,6 +340,8 @@ impl DownloadManager {
             downloaded: 0,
             total,
             speed: 0,
+            stage_done: 0,
+            stage_total: 0,
             mode,
             error: None,
             created_at: now_ms(),
@@ -781,8 +794,15 @@ async fn download_one_blob(
         }
     }
 
-    // 合并：按序拼接各段，边合并边计算 sha256
-    let mut hasher = Sha256::new();
+    // 阶段一：按序拼接各段为 .part 文件，并上报合成进度
+    ctx.patch(inner, |s| {
+        s.status = "merging".into();
+        s.speed = 0;
+        s.downloaded = base + expected_size;
+        s.stage_done = 0;
+        s.stage_total = expected_size;
+    });
+
     let mut out = tokio::fs::OpenOptions::new()
         .create(true)
         .truncate(true)
@@ -790,12 +810,19 @@ async fn download_one_blob(
         .open(part)
         .await
         .map_err(|e| format!("创建临时文件失败: {e}"))?;
+    let mut merged: u64 = 0;
+    let mut last_stage_emit = Instant::now();
+    let mut canceled = false;
     for p in &seg_paths {
         let mut f = tokio::fs::File::open(p)
             .await
             .map_err(|e| format!("读取分段失败: {e}"))?;
         let mut buf = vec![0u8; 1024 * 512];
         loop {
+            if inner.ctrl.load(Ordering::SeqCst) == CTRL_CANCEL {
+                canceled = true;
+                break;
+            }
             let n = f
                 .read(&mut buf)
                 .await
@@ -803,21 +830,83 @@ async fn download_one_blob(
             if n == 0 {
                 break;
             }
-            hasher.update(&buf[..n]);
             out.write_all(&buf[..n])
                 .await
                 .map_err(|e| format!("合并分段失败: {e}"))?;
+            merged += n as u64;
+            if last_stage_emit.elapsed() >= PROGRESS_INTERVAL {
+                last_stage_emit = Instant::now();
+                ctx.patch(inner, |s| {
+                    s.stage_done = merged.min(expected_size);
+                    s.stage_total = expected_size;
+                });
+            }
+        }
+        if canceled {
+            break;
         }
     }
     out.flush().await.ok();
     drop(out);
+    if canceled {
+        for p in &seg_paths {
+            let _ = tokio::fs::remove_file(p).await;
+        }
+        let _ = tokio::fs::remove_file(part).await;
+        return Err("CANCELED".into());
+    }
     for p in &seg_paths {
         let _ = tokio::fs::remove_file(p).await;
     }
-
-    if last_sum != expected_size {
+    if merged != expected_size {
+        let _ = tokio::fs::remove_file(part).await;
         return Err(format!(
-            "RETRY:大小不匹配：期望 {expected_size} 字节，合并 {last_sum} 字节"
+            "RETRY:大小不匹配：期望 {expected_size} 字节，合并 {merged} 字节"
+        ));
+    }
+
+    // 阶段二：独立校验合并后文件的 sha256，并上报校验进度
+    ctx.patch(inner, |s| {
+        s.status = "verifying".into();
+        s.speed = 0;
+        s.stage_done = 0;
+        s.stage_total = expected_size;
+    });
+    let mut hasher = Sha256::new();
+    let mut file = tokio::fs::File::open(part)
+        .await
+        .map_err(|e| format!("读取临时文件失败: {e}"))?;
+    let mut buf = vec![0u8; 1024 * 1024];
+    let mut hashed: u64 = 0;
+    let mut last_stage_emit = Instant::now();
+    loop {
+        if inner.ctrl.load(Ordering::SeqCst) == CTRL_CANCEL {
+            drop(file);
+            let _ = tokio::fs::remove_file(part).await;
+            return Err("CANCELED".into());
+        }
+        let n = file
+            .read(&mut buf)
+            .await
+            .map_err(|e| format!("校验读取失败: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        hashed += n as u64;
+        if last_stage_emit.elapsed() >= PROGRESS_INTERVAL {
+            last_stage_emit = Instant::now();
+            ctx.patch(inner, |s| {
+                s.stage_done = hashed.min(expected_size);
+                s.stage_total = expected_size;
+            });
+        }
+    }
+    drop(file);
+    if hashed != expected_size {
+        let _ = tokio::fs::remove_file(part).await;
+        return Err(format!(
+            "RETRY:大小不匹配：期望 {expected_size} 字节，校验读取 {hashed} 字节"
         ));
     }
     let actual = format!("sha256:{:x}", hasher.finalize());
@@ -835,6 +924,10 @@ async fn download_one_blob(
             .await
             .map_err(|e| format!("落盘失败: {e}"))?;
     }
+    ctx.patch(inner, |s| {
+        s.stage_done = 0;
+        s.stage_total = 0;
+    });
     Ok(())
 }
 
