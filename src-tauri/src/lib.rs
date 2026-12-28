@@ -5,6 +5,7 @@ mod scraper;
 mod settings;
 
 use tauri::Manager;
+use tauri_plugin_opener::OpenerExt;
 
 use downloader::{DownloadManager, MODE_GGUF, MODE_OLLAMA};
 
@@ -62,6 +63,19 @@ fn list_downloads(manager: tauri::State<'_, DownloadManager>) -> Vec<downloader:
 #[tauri::command]
 fn get_data_dir(manager: tauri::State<'_, DownloadManager>) -> String {
     manager.base_dir().to_string_lossy().to_string()
+}
+
+/// 用系统文件管理器打开数据目录（Rust 侧调用不受前端 opener 路径白名单限制）
+#[tauri::command]
+fn open_data_dir(
+    app: tauri::AppHandle,
+    manager: tauri::State<'_, DownloadManager>,
+) -> Result<(), String> {
+    let dir = manager.base_dir();
+    std::fs::create_dir_all(dir).map_err(|e| format!("创建数据目录失败: {e}"))?;
+    app.opener()
+        .open_path(dir.to_string_lossy().to_string(), None::<&str>)
+        .map_err(|e| format!("打开目录失败: {e}"))
 }
 
 #[tauri::command]
@@ -189,6 +203,7 @@ pub fn run() {
             remove_download,
             list_downloads,
             get_data_dir,
+            open_data_dir,
             get_settings,
             save_settings,
             list_local_models,

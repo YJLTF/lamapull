@@ -243,9 +243,19 @@ impl DownloadManager {
             let Some(model_layer) = manifest.model_layer().cloned() else {
                 continue;
             };
-            // 恢复时统一回到排队态重新调度（.part / .seg 文件保证续传）
+            // 未完成任务（含暂停）恢复为排队态重新调度（.part / .seg 文件保证续传）；
+            // completed / failed 保留原状态，仅展示或等待用户手动恢复
             let status = state.status.clone();
-            state.status = "queued".into();
+            let resumable = matches!(
+                status.as_str(),
+                "queued" | "downloading" | "merging" | "verifying" | "paused"
+            );
+            if resumable {
+                state.status = "queued".into();
+                state.speed = 0;
+                state.stage_done = 0;
+                state.stage_total = 0;
+            }
             let inner = Arc::new(TaskInner {
                 state: Mutex::new(state),
                 ctrl: AtomicU8::new(CTRL_RUN),
@@ -263,10 +273,7 @@ impl DownloadManager {
                 st.id.clone()
             };
             self.tasks.lock().unwrap().insert(id, inner.clone());
-            if matches!(
-                status.as_str(),
-                "queued" | "downloading" | "merging" | "verifying"
-            ) {
+            if resumable {
                 let job = inner
                     .job
                     .lock()

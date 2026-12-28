@@ -72,5 +72,8 @@ export const importToOllama = (model?: {
     tag: model?.tag ?? null,
   });
 
+/** 用系统文件管理器打开数据目录 */
+export const openDataDir = () => invoke<void>("open_data_dir");
+
 /** 显示并聚焦主窗口 */
 export const showMainWindow = () => invoke<void>("show_main_window");

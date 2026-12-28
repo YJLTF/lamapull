@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from "react";
-import { openPath } from "@tauri-apps/plugin-opener";
 import {
   ArrowRightFromLine,
   Boxes,
@@ -11,7 +10,6 @@ import {
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
-import { invoke } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -22,7 +20,12 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
-import { deleteLocalModel, importToOllama, listLocalModels } from "@/lib/api";
+import {
+  deleteLocalModel,
+  importToOllama,
+  listLocalModels,
+  openDataDir as openDataDirApi,
+} from "@/lib/api";
 import { formatBytes } from "@/lib/format";
 import type { LocalModel } from "@/lib/types";
 
@@ -54,8 +57,11 @@ export function LibraryPage() {
   }, [reload]);
 
   async function openDataDir() {
-    const base = await invoke<string>("get_data_dir");
-    await openPath(base);
+    try {
+      await openDataDirApi();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
   }
 
   async function confirmDelete() {

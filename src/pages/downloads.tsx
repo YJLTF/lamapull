@@ -1,6 +1,5 @@
 import { useEffect } from "react";
 import { Link } from "react-router";
-import { openPath } from "@tauri-apps/plugin-opener";
 import {
   CheckCircle2,
   Clock,
@@ -15,20 +14,27 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { toast } from "sonner";
-import { invoke } from "@tauri-apps/api/core";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Separator } from "@/components/ui/separator";
-import { pauseDownload, removeDownload, resumeDownload } from "@/lib/api";
+import {
+  openDataDir,
+  pauseDownload,
+  removeDownload,
+  resumeDownload,
+} from "@/lib/api";
 import { formatBytes, formatEta, formatSpeed } from "@/lib/format";
 import type { DownloadTask } from "@/lib/types";
 import { useDownloadStore } from "@/stores/downloads";
 
 /** 打开数据目录（设置里的自定义目录或默认 ~/.lamapull） */
-async function openDataDir() {
-  const base = await invoke<string>("get_data_dir");
-  await openPath(base);
+async function handleOpenDataDir() {
+  try {
+    await openDataDir();
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : String(e));
+  }
 }
 
 const statusLabel: Record<string, string> = {
@@ -159,7 +165,7 @@ function TaskCard({ task }: { task: DownloadTask }) {
             variant="ghost"
             size="sm"
             className="h-6 gap-1 px-2 text-xs"
-            onClick={() => void openDataDir()}
+            onClick={() => void handleOpenDataDir()}
           >
             <FolderOpen className="size-3" />
             打开目录
